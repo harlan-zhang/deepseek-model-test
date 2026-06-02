@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeepSeek 模型测试</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; display: flex; justify-content: center; padding: 20px; }
+.container { width: 100%; max-width: 700px; }
+h1 { text-align: center; margin-bottom: 20px; font-size: 1.4em; color: #7c8aff; }
+.section { background: #16213e; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+label { display: block; font-size: 0.85em; color: #aaa; margin-bottom: 5px; }
+input, select, textarea { width: 100%; padding: 10px; border: 1px solid #2a2a4a; border-radius: 6px; background: #0f3460; color: #eee; font-size: 0.9em; outline: none; }
+input:focus, select:focus, textarea:focus { border-color: #7c8aff; }
+.row { display: flex; gap: 10px; align-items: end; }
+.row > *:first-child { flex: 1; }
+button { padding: 10px 18px; background: #7c8aff; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 0.9em; white-space: nowrap; }
+button:hover { background: #6b7aef; }
+button:disabled { background: #444; cursor: not-allowed; }
+button.danger { background: #e94560; }
+button.danger:hover { background: #d13550; }
+#chat-box { height: 350px; overflow-y: auto; background: #0f3460; border-radius: 6px; padding: 12px; margin-bottom: 10px; }
+.msg { margin-bottom: 10px; padding: 8px 12px; border-radius: 6px; max-width: 85%; line-height: 1.5; font-size: 0.9em; white-space: pre-wrap; word-break: break-word; }
+.msg.user { background: #7c8aff; margin-left: auto; }
+.msg.assistant { background: #1a1a4e; }
+.msg.system { background: #333; color: #f90; font-size: 0.8em; text-align: center; max-width: 100%; }
+#model-list { font-size: 0.8em; color: #8af; margin-top: 6px; max-height: 120px; overflow-y: auto; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>DeepSeek API 模型测试</h1>
+
+  <div class="section">
+    <label>API Key</label>
+    <div class="row">
+      <input id="api-key" type="password" placeholder="sk-xxx...">
+      <button onclick="saveKey()">保存</button>
+    </div>
+    <label style="margin-top:8px;">Base URL</label>
+    <input id="base-url" value="https://api.deepseek.com" placeholder="https://api.deepseek.com">
+  </div>
+
+  <div class="section">
+    <div class="row">
+      <div>
+        <label>模型</label>
+        <select id="model-select">
+          <option value="">请先拉取模型列表</option>
+        </select>
+      </div>
+      <button id="fetch-btn" onclick="fetchModels()">拉取模型列表</button>
+    </div>
+    <div id="model-list"></div>
+  </div>
+
+  <div class="section">
+    <label>对话测试</label>
+    <div id="chat-box"></div>
+    <div class="row">
+      <textarea id="user-input" rows="2" placeholder="输入消息..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMsg();}"></textarea>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button id="send-btn" onclick="sendMsg()">发送</button>
+        <button class="danger" onclick="clearChat()">清空</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const apiKey = () => $('api-key').value.trim();
+const baseUrl = () => ($('base-url').value.trim() || 'https://api.deepseek.com').replace(/\/+$/, '');
+
+// localStorage
+['api-key','base-url'].forEach(k => {
+  const v = localStorage.getItem('ds-'+k);
+  if (v) $(k).value = v;
+});
+
+function saveKey() {
+  localStorage.setItem('ds-api-key', $('api-key').value.trim());
+  localStorage.setItem('ds-base-url', baseUrl());
+  addMsg('system', '已保存');
+}
+
+async function fetchModels() {
+  if (!apiKey()) { addMsg('system', '请先输入 API Key'); return; }
+  const btn = $('fetch-btn');
+  btn.disabled = true; btn.textContent = '拉取中...';
+  $('model-list').textContent = '';
+
+  try {
+    const res = await fetch(baseUrl() + '/models', {
+      headers: { 'Authorization': 'Bearer ' + apiKey() }
+    });
+    if (!res.ok) throw new Error(res.status + ' ' + (await res.text()).slice(0, 200));
+
+    const data = await res.json();
+    const models = data.data || [];
+    if (!models.length) { addMsg('system', '未找到模型'); return; }
+
+    const sel = $('model-select');
+    sel.innerHTML = '';
+    const names = [];
+    models.forEach(m => {
+      sel.add(new Option(m.id, m.id));
+      names.push(m.id);
+    });
+    $('model-list').textContent = '共 ' + models.length + ' 个模型: ' + names.join(', ');
+
+    // 自动选中 chat 模型
+    const chatModel = models.find(m => m.id.includes('chat'));
+    if (chatModel) sel.value = chatModel.id;
+
+    addMsg('system', '已获取 ' + models.length + ' 个模型');
+  } catch (e) {
+    addMsg('system', '错误: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '拉取模型列表';
+  }
+}
+
+async function sendMsg() {
+  const content = $('user-input').value.trim();
+  if (!content) return;
+  if (!apiKey()) { addMsg('system', '请先输入 API Key'); return; }
+  const model = $('model-select').value;
+  if (!model) { addMsg('system', '请先拉取模型列表并选择模型'); return; }
+
+  addMsg('user', content);
+  $('user-input').value = '';
+  const btn = $('send-btn');
+  btn.disabled = true; btn.textContent = '...';
+
+  try {
+    const res = await fetch(baseUrl() + '/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + apiKey()
+      },
+      body: JSON.stringify({
+        model: model,
+        messages: [{ role: 'user', content: content }],
+        max_tokens: 1024
+      })
+    });
+    if (!res.ok) throw new Error(res.status + ' ' + (await res.text()).slice(0, 300));
+
+    const data = await res.json();
+    const reply = data.choices?.[0]?.message?.content || '(空响应)';
+    addMsg('assistant', reply);
+  } catch (e) {
+    addMsg('system', '错误: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '发送';
+  }
+}
+
+function addMsg(role, text) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  div.textContent = text;
+  const box = $('chat-box');
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearChat() {
+  $('chat-box').innerHTML = '';
+}
+</script>
+</body>
+</html>
